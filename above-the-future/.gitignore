@@ -1,0 +1,6 @@
+assets/
+__pycache__/
+frames/
+*.blend
+*.exr
+*.wav
