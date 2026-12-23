@@ -7,7 +7,7 @@ import shots
 
 FPS = 24
 # which rendered frames exist for each take: (first, last, step)
-KEYS = {'A': [(0, 72, 3), (72, 132, 2), (73, 131, 2), (132, 252, 3)], 'B': [(236, 371, 3)], 'C': [(356, 432, 4)], 'E': [(416, 492, 4)], 'D': [(477, 720, 3)]}
+KEYS = {'A': [(0, 72, 3), (72, 132, 2), (73, 131, 2), (132, 252, 3)], 'B': [(236, 371, 3)], 'C': [(356, 432, 4)], 'E': [(416, 492, 4)], 'D': [(477, 720, 3), (580, 640, 3), (581, 641, 3)]}
 
 
 def keylist(take):
@@ -19,6 +19,19 @@ def render_step(take, f):
     return next(s for a, b, s in KEYS[take] if a <= f <= b and (f - a) % s == 0)
 
 
+def view(take, t, w):
+    """Camera basis (right, up, forward) and focal length in pixels."""
+    p, q, lens = shots.camera(take, t); f = np.asarray(q, float) - np.asarray(p, float); f /= np.linalg.norm(f)
+    r = np.cross(f, (0, 0, 1.0)); r /= np.linalg.norm(r); return np.stack([r, np.cross(r, f), f]), w * lens / 36.0
+
+
+def sky_motion(take, f, other, h, w):
+    """Cycles writes no motion for the background; at infinity it is pure camera rotation, so derive it exactly."""
+    A, fa = view(take, f / FPS, w); B, fb = view(take, other / FPS, w); g = grid(h, w); cx, cy = (w - 1) / 2, (h - 1) / 2
+    d = np.stack([(g[..., 0] - cx) / fa, -(g[..., 1] - cy) / fa, np.ones((h, w))], -1) @ (A @ B.T); z = np.maximum(d[..., 2], 1e-3)
+    return np.stack([cx + fb * d[..., 0] / z - g[..., 0], cy - fb * d[..., 1] / z - g[..., 1]], -1).astype(np.float32)
+
+
 @functools.lru_cache(maxsize=10)
 def load(d, take, f):
     c = {k: v for p in OpenEXR.File(f'{d}/{take}_{f:04d}.exr').parts for k, v in p.channels.items()}
@@ -26,9 +39,10 @@ def load(d, take, f):
         k = [n for n in c if kind in n]; p = c[k[0]].pixels
         return p if p.ndim == 3 else np.stack([c[n].pixels for n in sorted(k, key=lambda n: 'RGBAXYZW'.index(n[-1]))], -1)
     rgb = np.nan_to_num(np.asarray(get('Combined'), np.float32)[..., :3]); v = np.asarray(get('Vector'), np.float32)
-    v = np.clip(np.nan_to_num(v), -400, 400) / render_step(take, f)       # pixels per film frame
+    s = render_step(take, f); v = np.nan_to_num(v); sky = (v == 0).all(-1)[..., None]; v = np.clip(v, -400, 400) / s       # pixels per film frame
     prev = np.stack([v[..., 0], -v[..., 1]], -1); nxt = np.stack([-v[..., 2], v[..., 3]], -1)      # image space, y down
-    return rgb, prev, nxt
+    h, w = rgb.shape[:2]; prev = np.where(sky, sky_motion(take, f, f - s, h, w) / s, prev); nxt = np.where(sky, sky_motion(take, f, f + s, h, w) / s, nxt)
+    return rgb, prev.astype(np.float32), nxt.astype(np.float32)
 
 
 def grid(h, w):
