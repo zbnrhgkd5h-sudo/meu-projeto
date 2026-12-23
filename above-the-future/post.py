@@ -173,19 +173,19 @@ def finish(x, W, H, f):
         x = cv2.resize(x.astype(np.float32), (W, H), interpolation=cv2.INTER_LANCZOS4); k = W / 1920
         x = x + .55 * (x - cv2.GaussianBlur(x, (0, 0), .62 * k)) + .16 * (x - cv2.GaussianBlur(x, (0, 0), 1.9 * k))
     r = np.random.default_rng(f); g = r.standard_normal((H // 2, W // 2), np.float32) if W > 1920 else r.standard_normal((H, W), np.float32); g = cv2.GaussianBlur(cv2.resize(g, (W, H), interpolation=cv2.INTER_LINEAR), (0, 0), .6)
-    y = x.mean(-1); g = g * (.0125 * (1 - .65 * y))                      # fine 65 mm grain, also keeps skies free of banding
+    y = x.mean(-1); g = g * (.0095 * (1 - .65 * y))                      # fine 65 mm grain, also keeps skies free of banding
     return (np.clip(x + g[..., None], 0, 1) * 65535 + .5).astype(np.uint16)
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('frames'); p.add_argument('out'); p.add_argument('--range', default='0:720'); p.add_argument('--size', default='3840x2160'); p.add_argument('--audio'); p.add_argument('--crf', default='17'); p.add_argument('--preset', default='medium'); p.add_argument('--stills', default='')
-    a = p.parse_args(); W, H = map(int, a.size.split('x')); proc = agx(); cv2.setNumThreads(4)
+    p = argparse.ArgumentParser(); p.add_argument('frames'); p.add_argument('out'); p.add_argument('--range', default='0:720'); p.add_argument('--size', default='3840x2160'); p.add_argument('--audio'); p.add_argument('--crf', default='17'); p.add_argument('--preset', default='medium'); p.add_argument('--stills', default=''); p.add_argument('--pix', default='yuv420p')
+    a = p.parse_args(); W, H = map(int, a.size.split('x')); proc = agx(); cv2.setNumThreads(2)
     if a.stills:
         for f in map(int, a.stills.split(',')):
             cv2.imwrite(f'{a.out}_{f:04d}.jpg', (finish(compose(a.frames, f, proc), W, H, f) >> 8).astype(np.uint8)[..., ::-1], [1, 93])
         sys.exit()
     f0, f1 = map(int, a.range.split(':')); cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-s', a.size, '-r', str(FPS), '-i', '-'] + (['-i', a.audio] if a.audio else [])
-    cmd += ['-c:v', 'libx264', '-preset', a.preset, '-crf', a.crf, '-pix_fmt', 'yuv420p', '-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] + (['-c:a', 'aac', '-b:a', '320k'] if a.audio else []) + ['-movflags', '+faststart', a.out]
+    cmd += ['-c:v', 'libx264', '-preset', a.preset, '-crf', a.crf, '-pix_fmt', a.pix, '-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] + (['-c:a', 'aac', '-b:a', '320k'] if a.audio else []) + ['-movflags', '+faststart', a.out]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for f in range(f0, f1):
         ff.stdin.write(finish(compose(a.frames, f, proc), W, H, f).tobytes())
